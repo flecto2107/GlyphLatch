@@ -17,6 +17,7 @@ internal sealed record FolderNode(string Id, string Name, string? Source, bool U
 {
     public string Label => Unavailable ? $"{Name} · недоступна" : Name;
     public List<FolderNode> Children { get; } = [];
+    public bool IsExpanded { get; set; }
 }
 
 internal sealed record FontEntry(string Id, FontFile? Font, string Path, bool Available, string? Issue, IReadOnlyList<IndexedPath> Locations)

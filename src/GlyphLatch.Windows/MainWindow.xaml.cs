@@ -214,6 +214,7 @@ public partial class MainWindow : Window
                 hiddenFonts, hiddenFolders, aliases), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             if (scan != cancellation) return;
+            RestoreFolderExpansion(next.Folders);
             catalog = next;
             if (folderScope != null && FindFolder(folderScope) == null) folderScope = null;
             if (!working)

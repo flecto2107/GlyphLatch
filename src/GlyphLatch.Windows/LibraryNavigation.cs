@@ -89,6 +89,21 @@ public partial class MainWindow
 
     private FolderNode? FindFolder(string id) => catalog.Folders.SelectMany(Descendants).FirstOrDefault(folder => folder.Id == id);
 
+    private void RestoreFolderExpansion(IReadOnlyList<FolderNode> folders)
+    {
+        var expanded = catalog.Folders.SelectMany(Descendants)
+            .Where(folder => folder.IsExpanded).Select(folder => folder.Id).ToHashSet();
+        foreach (var folder in folders) RestoreBranch(folder);
+
+        bool RestoreBranch(FolderNode folder)
+        {
+            bool containsSelection = false;
+            foreach (var child in folder.Children) containsSelection |= RestoreBranch(child);
+            folder.IsExpanded = containsSelection || expanded.Contains(folder.Id);
+            return containsSelection || folder.Id == folderScope;
+        }
+    }
+
     private static IEnumerable<FolderNode> Descendants(FolderNode root)
     {
         yield return root;
