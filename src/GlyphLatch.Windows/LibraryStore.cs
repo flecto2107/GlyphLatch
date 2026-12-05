@@ -10,6 +10,7 @@ namespace GlyphLatch.Windows;
 internal sealed record FolderSpec(string Id, string Name, string? Parent, string? Source);
 internal sealed record FontLink(string? Folder, string Path);
 internal sealed record SetSpec(string Id, string Name, List<string> Fonts);
+internal sealed record ActivationSelection(string[] ManualFonts, string? SetId);
 
 internal sealed class LibraryState
 {
@@ -53,6 +54,7 @@ internal sealed class LibraryStore
         command.CommandText = """
             CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS index_cache (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS activation_selection (id INTEGER PRIMARY KEY, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS registrations (
                 path TEXT PRIMARY KEY COLLATE NOCASE, boot TEXT NOT NULL, session INTEGER NOT NULL,
                 flags INTEGER NOT NULL, identity TEXT NOT NULL, state TEXT NOT NULL, updated TEXT NOT NULL
@@ -63,12 +65,18 @@ internal sealed class LibraryStore
 
     internal LibraryState Load() => Read<LibraryState>("SELECT state FROM library WHERE id = 1") ?? new();
     internal CatalogCache LoadCache() => Read<CatalogCache>("SELECT data FROM index_cache WHERE id = 1") ?? new();
+    internal ActivationSelection LoadActivation() =>
+        Read<ActivationSelection>("SELECT state FROM activation_selection WHERE id = 1") ?? new([], null);
 
     internal void Save(LibraryState state) => Write(
         "INSERT INTO library VALUES (1, $value) ON CONFLICT(id) DO UPDATE SET state = excluded.state", state);
 
     internal void SaveCache(CatalogCache state) => Write(
         "INSERT INTO index_cache VALUES (1, $value) ON CONFLICT(id) DO UPDATE SET data = excluded.data", state);
+
+    internal void SaveActivation(ActivationSelection selection) => Write(
+        "INSERT INTO activation_selection VALUES (1, $value) ON CONFLICT(id) DO UPDATE SET state = excluded.state",
+        selection);
 
     internal List<(string Path, string Boot, int Session, string Identity, string State)> ReadRegistrations()
     {

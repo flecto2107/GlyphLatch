@@ -107,10 +107,9 @@ internal static class NativeFonts
     internal static bool NotifyFontChange()
     {
         const uint wmFontChange = 0x001D;
-        const uint abortIfHung = 0x0002;
-        IntPtr result = SendMessageTimeout(new IntPtr(0xffff), wmFontChange, IntPtr.Zero,
-            IntPtr.Zero, abortIfHung, 500, out _);
-        return result != IntPtr.Zero;
+        // A busy window can receive the notification once its message pump resumes.
+        // Sending asynchronously keeps one editor from delaying the rest of the broadcast.
+        return SendNotifyMessage(new IntPtr(0xffff), wmFontChange, IntPtr.Zero, IntPtr.Zero);
     }
 
     [DllImport("gdi32.dll", EntryPoint = "AddFontResourceExW", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -147,9 +146,8 @@ internal static class NativeFonts
     [DllImport("gdi32.dll")]
     private static extern uint GetFontData(IntPtr dc, uint table, uint offset, [Out] byte[]? buffer, uint size);
 
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
-    private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam,
-        IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendNotifyMessageW", ExactSpelling = true)]
+    private static extern bool SendNotifyMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("dwrite.dll", ExactSpelling = true)]
     private static extern int DWriteCreateFactory(int factoryType, ref Guid iid,

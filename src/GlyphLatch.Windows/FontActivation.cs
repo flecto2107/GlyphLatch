@@ -22,7 +22,7 @@ internal sealed class FontActivation(LibraryStore store)
 {
     private readonly Dictionary<string, FontFile> registered = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ActivationStatus> results = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> setFonts = new(StringComparer.OrdinalIgnoreCase);
     private readonly int session = GetSessionId();
     private readonly long boot = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
@@ -31,6 +31,7 @@ internal sealed class FontActivation(LibraryStore store)
     internal int ActiveCount => registered.Count;
     internal IEnumerable<FontFile> ActiveFiles => registered.Values;
     internal bool HasUnresolved => results.Values.Any(result => result.Failed);
+    internal bool CanDisableAll => ActiveCount > 0 || manual.Count > 0 || SelectedSet != null;
     internal bool IsActive(string id) => registered.ContainsKey(id);
     internal bool IsHeldBySet(string id) => setFonts.Contains(id);
 
@@ -75,22 +76,26 @@ internal sealed class FontActivation(LibraryStore store)
 
     internal string SetManual(string[] ids, bool enabled, IReadOnlyDictionary<string, FontEntry> entries)
     {
-        if (enabled) manual.UnionWith(ids);
-        else manual.ExceptWith(ids);
+        var next = new HashSet<string>(manual, StringComparer.OrdinalIgnoreCase);
+        if (enabled) next.UnionWith(ids);
+        else next.ExceptWith(ids);
+        SaveSelection(next, SelectedSet);
         return Reconcile(ids, entries);
     }
 
     internal string SelectSet(SetSpec? set, IReadOnlyDictionary<string, FontEntry> entries)
     {
         var ids = setFonts.Concat(set?.Fonts ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        SelectedSet = set?.Id;
+        SaveSelection(manual, set?.Id);
         setFonts = new HashSet<string>(set?.Fonts ?? [], StringComparer.OrdinalIgnoreCase);
         return Reconcile(ids, entries);
     }
 
     internal string ForgetFonts(string[] ids, IReadOnlyDictionary<string, FontEntry> entries)
     {
-        manual.ExceptWith(ids);
+        var next = new HashSet<string>(manual, StringComparer.OrdinalIgnoreCase);
+        next.ExceptWith(ids);
+        SaveSelection(next, SelectedSet);
         setFonts.ExceptWith(ids);
         return Reconcile(ids, entries);
     }
@@ -98,10 +103,37 @@ internal sealed class FontActivation(LibraryStore store)
     internal string DisableAll(IReadOnlyDictionary<string, FontEntry> entries)
     {
         string[] ids = registered.Keys.Concat(manual).Concat(setFonts).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        manual.Clear();
+        SaveSelection(new(StringComparer.OrdinalIgnoreCase), null);
         setFonts.Clear();
-        SelectedSet = null;
         return Reconcile(ids, entries);
+    }
+
+    internal string Restore(IReadOnlyCollection<SetSpec> sets, IReadOnlyDictionary<string, FontEntry> entries)
+    {
+        var selection = store.LoadActivation();
+        var set = sets.FirstOrDefault(set => set.Id == selection.SetId);
+        manual = new HashSet<string>(selection.ManualFonts, StringComparer.OrdinalIgnoreCase);
+        SelectedSet = set?.Id;
+        setFonts = new HashSet<string>(set?.Fonts ?? [], StringComparer.OrdinalIgnoreCase);
+        return Resume(entries);
+    }
+
+    internal string Resume(IReadOnlyDictionary<string, FontEntry> entries)
+    {
+        return Reconcile(manual.Concat(setFonts).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), entries);
+    }
+
+    internal string Suspend(IReadOnlyDictionary<string, FontEntry> entries)
+    {
+        return Reconcile(registered.Keys.ToArray(), entries, releasing: true);
+    }
+
+    private void SaveSelection(HashSet<string> nextManual, string? setId)
+    {
+        if (SelectedSet != setId || !manual.SetEquals(nextManual))
+            store.SaveActivation(new(nextManual.ToArray(), setId));
+        manual = nextManual;
+        SelectedSet = setId;
     }
 
     internal string Retry(IReadOnlyDictionary<string, FontEntry> entries)
@@ -109,7 +141,7 @@ internal sealed class FontActivation(LibraryStore store)
         return Reconcile(results.Where(pair => pair.Value.Failed).Select(pair => pair.Key).ToArray(), entries);
     }
 
-    private string Reconcile(string[] ids, IReadOnlyDictionary<string, FontEntry> entries)
+    private string Reconcile(string[] ids, IReadOnlyDictionary<string, FontEntry> entries, bool releasing = false)
     {
         bool changed = false;
         int held = 0;
@@ -117,7 +149,7 @@ internal sealed class FontActivation(LibraryStore store)
         {
             try
             {
-                if (manual.Contains(id) || setFonts.Contains(id))
+                if (!releasing && (manual.Contains(id) || setFonts.Contains(id)))
                 {
                     if (registered.ContainsKey(id))
                     {

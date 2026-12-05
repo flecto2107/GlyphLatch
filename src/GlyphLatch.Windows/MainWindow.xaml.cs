@@ -174,11 +174,24 @@ public partial class MainWindow : Window
     {
         Loaded -= WindowLoaded;
         SetupTray();
+        RefreshButton.IsEnabled = false;
+        await RunActivation(async () =>
+        {
+            await RefreshCatalog(showOverlay: catalog.Cache.Files.Count == 0 &&
+                (library.Links.Count > 0 || library.Folders.Any(folder => folder.Source != null)));
+            string catalogMessage = FooterStatus.Text;
+            var map = FontMap();
+            var sets = library.Sets.ToArray();
+            string activationMessage = await Task.Run(() =>
+            {
+                recovery = activation.ReadRecovery();
+                return activation.Restore(sets, map);
+            });
+            return string.Join(" ", new[] { catalogMessage, activationMessage }.Where(message => message.Length > 0));
+        });
+        RefreshButton.IsEnabled = true;
         SyncWatchers();
         retrySources.Start();
-        await RunActivation(_ => { recovery = activation.ReadRecovery(); return recovery ?? ""; });
-        await RefreshCatalog(showOverlay: catalog.Cache.Files.Count == 0 &&
-            (library.Links.Count > 0 || library.Folders.Any(folder => folder.Source != null)));
     }
 
     private async Task RefreshCatalog(HashSet<string>? sources = null, bool showOverlay = false)
@@ -394,7 +407,7 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetHelpText(AllButton, $"Начертаний в библиотеке: {AllBadge.Text}");
         System.Windows.Automation.AutomationProperties.SetHelpText(ActiveButton, $"Активных начертаний: {ActiveBadge.Text}");
         RetryButton.Visibility = activation.HasUnresolved ? Visibility.Visible : Visibility.Collapsed;
-        DisableAllButton.Visibility = activation.ActiveCount > 0 || activation.SelectedSet != null ? Visibility.Visible : Visibility.Collapsed;
+        DisableAllButton.Visibility = activation.CanDisableAll ? Visibility.Visible : Visibility.Collapsed;
         RenderDetails();
     }
 
@@ -478,10 +491,16 @@ public partial class MainWindow : Window
         _ => compact ? "" : "Выключено"
     };
 
-    private async Task RunActivation(Func<IReadOnlyDictionary<string, FontEntry>, string> work)
+    private Task RunActivation(Func<IReadOnlyDictionary<string, FontEntry>, string> work) =>
+        RunActivation(() =>
+        {
+            var map = FontMap();
+            return Task.Run(() => work(map));
+        });
+
+    private async Task RunActivation(Func<Task<string>> work)
     {
         if (working) return;
-        var map = FontMap();
         working = true;
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         activationFinished = finished;
@@ -491,7 +510,7 @@ public partial class MainWindow : Window
         string message;
         try
         {
-            message = await Task.Run(() => work(map));
+            message = await work();
         }
         catch (Exception error)
         {
@@ -794,7 +813,7 @@ public partial class MainWindow : Window
         }
         menu.Items.Add(sets);
         menu.Items.Add("Выключить все шрифты", Image("power"), (_, _) => _ = RunActivation(activation.DisableAll)).Enabled
-            = !working && (activation.ActiveCount > 0 || activation.SelectedSet != null);
+            = !working && activation.CanDisableAll;
         menu.Items.Add("Закрыть GlyphLatch", Image("log-out"), (_, _) => _ = Quit());
 
         System.Drawing.Bitmap Image(string glyph)
@@ -835,13 +854,14 @@ public partial class MainWindow : Window
         }
         exiting = true;
         scan?.Cancel();
-        await RunActivation(activation.DisableAll);
+        await RunActivation(activation.Suspend);
         if (activation.ActiveCount != 0)
         {
             ShowFromTray();
             if (MessageBox.Show(this, "Windows не сняла часть регистраций. Выйти всё равно?", "GlyphLatch",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
+                await RunActivation(activation.Resume);
                 exiting = false;
                 return;
             }
